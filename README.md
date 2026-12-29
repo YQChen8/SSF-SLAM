@@ -1,12 +1,14 @@
 # SSF-SLAM
 
-**Semantic Scene Flow-Based SLAM for Dynamic Traffic Scenes**
+**Odometry and mapping code for [SSF-PAN](https://github.com/YQChen8/SSF-PAN), Section V-A**
+
+Contributors to the SSF-SLAM implementation
 
 Yinqi Chen, Meiying Zhang, Rui Ma, Qi Hao
 
-[RA-L paper](https://doi.org/10.1109/LRA.2025.3619749) &nbsp; · &nbsp; [SLAM study](https://arxiv.org/html/2501.16754v1#S5.SS1) &nbsp; · &nbsp; [Experiment](figures/experiment.gif) &nbsp; · &nbsp; [ROS launch files](launch) &nbsp; · &nbsp; [Odometry](src/lidarOdometry.cpp) &nbsp; · &nbsp; [Mapping](src/mapOptmization.cpp)
+[SSF-PAN · IEEE RA-L 2025](https://doi.org/10.1109/LRA.2025.3619749) &nbsp; · &nbsp; [SLAM experiments](https://arxiv.org/html/2501.16754v1#S5.SS1) &nbsp; · &nbsp; [Experiment](figures/experiment.gif) &nbsp; · &nbsp; [ROS launch files](launch) &nbsp; · &nbsp; [Odometry](src/lidarOdometry.cpp) &nbsp; · &nbsp; [Mapping](src/mapOptmization.cpp)
 
-A passing car can move between LiDAR scans even when the sensor stays still. SSF-SLAM uses semantic scene flow to separate that motion from the stationary background, then uses the remaining points to estimate the vehicle pose and build a local map.
+This repository contains the ROS implementation for the odometry experiments in **SSF-PAN**. A passing car can move between LiDAR scans even when the sensor stays still. SSF-SLAM uses semantic scene flow to separate that motion from the stationary background, then uses the remaining points to estimate the vehicle pose and build a local map.
 
 > **Licenses vary by component.** The [root license](LICENSE) is BSD-3-Clause. The training utilities include GPLv3 and LGPLv3 code. [Review third-party code and model notices](THIRD_PARTY.md).
 
@@ -16,7 +18,7 @@ A passing car can move between LiDAR scans even when the sensor stays still. SSF
 
 ## Where this fits in SSF-PAN
 
-[Section V-A of SSF-PAN](https://arxiv.org/html/2501.16754v1#S5.SS1) compares odometry with different ways of filtering moving objects. Figure 6 plots the resulting trajectories. In the diagram below, follow the static points into the odometry branch. The [CARLA and planning repository](https://github.com/YQChen8/SSF-PAN) covers the other branch.
+[Section V-A of SSF-PAN](https://arxiv.org/html/2501.16754v1#S5.SS1) compares odometry with different ways of filtering moving objects. Figure 6 plots the resulting trajectories. In the diagram below, follow the static points into the odometry branch. Visit the [main SSF-PAN repository](https://github.com/YQChen8/SSF-PAN) for the full paper, citation and CARLA navigation setup.
 
 [![Static points support mapping while moving points feed planning, as illustrated in SSF-PAN Figure 2](figures/ssf-pan-system.png)](https://arxiv.org/html/2501.16754v1)
 
