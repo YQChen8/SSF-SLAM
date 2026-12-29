@@ -1,0 +1,22 @@
+# Third-party code and model files
+
+The [root BSD-3-Clause license](LICENSE) matches the license distributed by [S-LOAM](https://github.com/haocaichao/S-LOAM/blob/main/LICENSE). Other source files carry separate notices or have an upstream origin that needs further verification. This inventory grants no additional permissions.
+
+## ROS and evaluation
+
+- The C++ [feature extraction](src/frameFeature.cpp), [odometry](src/lidarOdometry.cpp) and [mapping](src/mapOptmization.cpp) nodes retain code from [S-LOAM](https://github.com/haocaichao/S-LOAM/tree/main/src) with local changes. They run separately from the Python publishers and exchange ROS messages.
+- [run_Seg.launch](launch/run_Seg.launch) starts [PointCloudOdometry.py](scripts/PointCloudOdometry.py) with recorded masks. [run_noSeg_ActiveSceneFlow.launch](launch/run_noSeg_ActiveSceneFlow.launch) starts [main_sju_occ_ros.py](scripts/ActiveSceneFlow/main_sju_occ_ros.py), which imports TFlow for predicted flow. Neither publisher imports the training `transforms` package described below.
+- TFlow uses an external `lib.pointnet2_utils` package with compiled operators. The optional [PointNet++ launch](launch/run_Pointnet2Seg_ActiveSceneFlow.launch) needs a separate segmentation implementation and model. Their exact distributions and licenses depend on the files supplied by the user.
+- The README invokes [evo](https://github.com/MichaelGrupp/evo/blob/master/LICENSE) as a separately installed GPLv3 command-line tool for evaluating or plotting saved trajectories.
+
+## Scene-flow code and training
+
+- The [TFlow implementation](scripts/ActiveSceneFlow/TFlowV3_Occlussion.py) and [supporting modules](scripts/ActiveSceneFlow/utils) share code with [ActiveSceneFlow_CARLA](https://github.com/SJWang2015/ActiveSceneFlow_CARLA/tree/main/SceneFlowEstmation). We found no project-wide license covering that upstream scene-flow directory.
+- The [standard training script](scripts/ActiveSceneFlow/main_sju_occ.py) and [A100 training script](scripts/ActiveSceneFlow/main_sju_occ_a100.py) import [transforms](scripts/ActiveSceneFlow/transforms/__init__.py). The bundled [transforms.py](scripts/ActiveSceneFlow/transforms/transforms.py) and [functional.py](scripts/ActiveSceneFlow/transforms/functional.py) match the [PointPWC files](https://github.com/DylanWusee/PointPWC/tree/master/transforms) byte for byte. Both files credit [HPLFlowNet](https://github.com/laoreja/HPLFlowNet). [PointPWC](https://github.com/DylanWusee/PointPWC/blob/master/LICENSE) and [HPLFlowNet](https://github.com/laoreja/HPLFlowNet/blob/master/LICENSE) publish the same [GPLv3 text](LICENSES/PointPWC-HPLFlowNet.txt).
+- These scripts also import [cmd_args.py](scripts/ActiveSceneFlow/cmd_args.py), which loads the local [EasyDict implementation](scripts/ActiveSceneFlow/utils/easydict.py). The implementation matches [EasyDict 1.7](https://github.com/makinacorpus/easydict/blob/1.7/easydict/__init__.py), with different documentation examples. See the [LGPLv3](LICENSES/EasyDict.txt) and accompanying [GPLv3](LICENSES/PointPWC-HPLFlowNet.txt) texts.
+- Parts of [soflow.py](scripts/ActiveSceneFlow/utils/soflow.py) and [hnfflow.py](scripts/ActiveSceneFlow/utils/hnfflow.py), including `Conv1d`, match implementations in [PointPWC](https://github.com/DylanWusee/PointPWC/blob/master/pointconv_util.py). The precise origin of shared functions is unconfirmed. The positional encoding in `soflow.py` credits [DETR](https://github.com/facebookresearch/detr/blob/main/models/position_encoding.py). The `squeeze_2x2` helper in `hnfflow.py` credits [TensorFlow Models](https://github.com/tensorflow/models/blob/v1.13.0/research/real_nvp/real_nvp_utils.py). Their respective Apache-2.0 texts retain the [DETR notice](LICENSES/DETR.txt) and [TensorFlow Models notice](LICENSES/TensorFlow-Models.txt).
+- The [image converter](scripts/ActiveSceneFlow/image_converter.py) and [replay script](scripts/ActiveSceneFlow/Replay_Scence/Replay_log.py) retain CARLA MIT notices. The [CARLA license](LICENSES/CARLA.txt) accompanies these files. The [flow visualization helper](scripts/ActiveSceneFlow/utils/flow_vis.py) carries its own MIT notice.
+
+## Model and data provenance
+
+The predicted-flow launcher defaults to `scripts/ActiveSceneFlow/pretrained_model/model.best.t7`. The repository also includes Town02 files under [data](scripts/ActiveSceneFlow/data). We found no separate redistribution terms for these artifacts. Check the provenance and terms of each checkpoint, recording and map before reuse.

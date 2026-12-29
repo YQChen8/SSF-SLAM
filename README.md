@@ -8,6 +8,8 @@ Yinqi Chen, Meiying Zhang, Rui Ma, Qi Hao
 
 A passing car can move between LiDAR scans even when the sensor stays still. SSF-SLAM uses semantic scene flow to separate that motion from the stationary background, then uses the remaining points to estimate the vehicle pose and build a local map.
 
+> **Licenses vary by component.** The [root license](LICENSE) is BSD-3-Clause. The training utilities include GPLv3 and LGPLv3 code. [Review third-party code and model notices](THIRD_PARTY.md).
+
 <p align="center">
   <img src="figures/introduction.png" width="560" alt="Overview of semantic scene flow and mapping in dynamic traffic">
 </p>
