@@ -4,13 +4,21 @@
 
 Yinqi Chen, Meiying Zhang, Rui Ma, Qi Hao
 
-[Experiment](figures/experiment.gif) &nbsp; · &nbsp; [ROS launch files](launch) &nbsp; · &nbsp; [Odometry](src/lidarOdometry.cpp) &nbsp; · &nbsp; [Mapping](src/mapOptmization.cpp)
+[RA-L paper](https://doi.org/10.1109/LRA.2025.3619749) &nbsp; · &nbsp; [SLAM study](https://arxiv.org/html/2501.16754v1#S5.SS1) &nbsp; · &nbsp; [Experiment](figures/experiment.gif) &nbsp; · &nbsp; [ROS launch files](launch) &nbsp; · &nbsp; [Odometry](src/lidarOdometry.cpp) &nbsp; · &nbsp; [Mapping](src/mapOptmization.cpp)
 
 A passing car can move between LiDAR scans even when the sensor stays still. SSF-SLAM uses semantic scene flow to separate that motion from the stationary background, then uses the remaining points to estimate the vehicle pose and build a local map.
 
 <p align="center">
   <img src="figures/introduction.png" width="560" alt="Overview of semantic scene flow and mapping in dynamic traffic">
 </p>
+
+## Where this fits in SSF-PAN
+
+[Section V-A of SSF-PAN](https://arxiv.org/html/2501.16754v1#S5.SS1) compares odometry with different ways of filtering moving objects. Figure 6 plots the resulting trajectories. In the diagram below, follow the static points into the odometry branch. The [CARLA and planning repository](https://github.com/YQChen8/SSF-PAN) covers the other branch.
+
+[![Static points support mapping while moving points feed planning, as illustrated in SSF-PAN Figure 2](figures/ssf-pan-system.png)](https://arxiv.org/html/2501.16754v1)
+
+*System diagram from Figure 2 of the [SSF-PAN preprint](https://arxiv.org/abs/2501.16754). The study appears in IEEE Robotics and Automation Letters, vol. 10, no. 11, pp. 12173–12180, 2025.*
 
 ## Choose the input
 
@@ -19,7 +27,7 @@ The two ROS launch files use different data readers. The distinction matters whe
 | Mode | Launch file | Input directory |
 | --- | --- | --- |
 | Ground-truth flow and masks | [run_Seg.launch](launch/run_Seg.launch) | One sequence containing ordered `.npz` files |
-| Predicted flow with ActiveSceneFlow | [run_noSeg_ActiveSceneFlow.launch](launch/run_noSeg_ActiveSceneFlow.launch) | Parent of the recording folders when `multi_file = True` |
+| Predicted flow with ActiveSceneFlow | [run_noSeg_ActiveSceneFlow.launch](launch/run_noSeg_ActiveSceneFlow.launch) | Parent of the recording folders, or a single sequence with `MULTI_FILE:=false` |
 
 For the CARLA scene flow data, see [SUScape](https://suscape.net/datasets/sceneflow) and [ActiveSceneFlow](https://github.com/SJWang2015/ActiveSceneFlow_CARLA). A typical layout is shown below.
 
@@ -31,7 +39,7 @@ train/
         └── 000001.npz
 ```
 
-[PointCloudOdometry.py](scripts/PointCloudOdometry.py) reads `pos1`, `gt` and `s_fg_mask` from each file. The [ActiveSceneFlow loader](scripts/ActiveSceneFlow/utils/datasets/carla.py) reads paired point clouds, ego motion and scene flow. For the segmentation inputs, include both `s_fg_mask` and `t_fg_mask`.
+[PointCloudOdometry.py](scripts/PointCloudOdometry.py) reads `pos1`, `gt` and `s_fg_mask` from each file. The [ActiveSceneFlow loader](scripts/ActiveSceneFlow/utils/datasets/carla.py) reads `pos1`, `pos2`, `ego_flow` and `gt`. Its default sampler also needs `s_fg_mask` and `t_fg_mask`, even when the predicted-flow publisher uses Gaussian mixture clustering to select the background. The default sample size is 8,192 points per scan.
 
 ## Build the ROS package
 
@@ -50,39 +58,65 @@ source devel/setup.bash
 rospack find sloam
 ```
 
-**Python nodes.** The two reader scripts start with machine-specific Python paths. Point their first lines to local interpreters that can import `rospy`, the ROS message packages, NumPy and `pyquaternion`. Make sure the scripts are executable.
+### Python environment
 
-**Predicted flow.** Set up the CUDA and PointNet++ dependencies for [ActiveSceneFlow](https://github.com/SJWang2015/ActiveSceneFlow_CARLA). Its [utilities](scripts/ActiveSceneFlow/utils/soflow.py) import `lib.pointnet2_utils`. The original experiments used GPU-enabled PyTorch 1.9.0, while the historical [dependency list](requirement.txt) pins 1.1.0. Resolve the PyTorch, torchvision and CUDA versions together before installing the remaining packages.
+The publishers use `python3` from your `PATH`. In the sourced ROS environment, use an interpreter that can import `rospy`, `sensor_msgs` and `std_msgs`. Install NumPy and `pyquaternion` for the ground-truth reader.
+
+```bash
+python3 -m pip install numpy pyquaternion
+```
+
+Predicted flow also uses a CUDA-enabled PyTorch build, SciPy, scikit-learn, TensorBoardX, tqdm, einops and a compatible `torch_scatter` build. Match PyTorch to the CUDA extensions. The historical [dependency list](requirement.txt) pins PyTorch 1.1.0, while the original experiments used 1.9.0.
+
+The [ActiveSceneFlow utilities](scripts/ActiveSceneFlow/utils/soflow.py) need the external `lib.pointnet2_utils` package and its compiled operators, including `knn` and `grouping_operation`. This extension is absent from the checkout. With a compatible [ActiveSceneFlow](https://github.com/SJWang2015/ActiveSceneFlow_CARLA) environment, expose the directory containing `lib/` before launching predicted flow.
+
+```bash
+POINTNET2_ROOT=/absolute/path/to/project/containing/lib
+export PYTHONPATH="$POINTNET2_ROOT:${PYTHONPATH:-}"
+```
 
 ## Run a sequence
 
-In the sourced workspace, set the path to your recordings. Use a fresh results directory for each run because the [mapping node](src/mapOptmization.cpp) appends poses to `RESULT_PATH`.
+Set the paths in the terminal where you sourced the catkin workspace. The [mapping node](src/mapOptmization.cpp) creates a new TUM file for each launch. It refuses to overwrite or append to an existing file. If you omit `RESULT_PATH`, roslaunch generates a unique filename under `$HOME/.ros/`. The parent directory must already exist.
 
 ```bash
+PACKAGE=$(rospack find sloam)
 RECORDS=/absolute/path/to/carla_scene_flow/train
 SEQUENCE="$RECORDS/record2023_0410_1057/rm_road/SF/00"
 RESULTS=$(mktemp -d "$WS/results.XXXXXXXX")
 ```
 
+The optional [preflight](scripts/check_inputs.py) checks sorted frame paths, the first archive's keys, module discovery and the requested output path. For predicted flow it also checks the TFlow file. It does not start ROS, execute the neural network or write outputs.
+
 ### Ground-truth input
 
-Point `SEQUENCE` at a single folder of frame files. The reader sorts every entry by name, so keep unrelated files out of that folder.
+Point `SEQUENCE` at one directory containing ordered `.npz` frames.
 
 ```bash
+python3 "$PACKAGE/scripts/check_inputs.py" "$SEQUENCE" --result-path "$RESULTS/seg.tum"
 roslaunch sloam run_Seg.launch \
   DATASET_PATH:="$SEQUENCE" RESULT_PATH:="$RESULTS/seg.tum"
 ```
 
 ### ActiveSceneFlow input
 
-Stop the first launch before starting another. In [main_sju_occ_ros.py](scripts/ActiveSceneFlow/main_sju_occ_ros.py), set the `--model_path` default to the directory containing `model.best.t7`. The repository includes a [checkpoint directory](scripts/ActiveSceneFlow/pretrained_model). You can also pass the directory as a node argument in your local launch file.
-
-With the default `multi_file = True`, the loader looks under `<recording>/rm_road/SF/<sequence>/` for each recording in `RECORDS`. For a single sequence, set `multi_file = False` in the [loader](scripts/ActiveSceneFlow/utils/datasets/carla.py) and pass `SEQUENCE` instead.
+Stop the previous launch before starting another. By default, [the publisher](scripts/ActiveSceneFlow/main_sju_occ_ros.py) uses the [bundled TFlow checkpoint](scripts/ActiveSceneFlow/pretrained_model) and searches `<recording>/rm_road/SF/<sequence>/` under `RECORDS`. To use a different trusted checkpoint, pass a filename or the directory containing `model.best.t7` with `MODEL_PATH` and supply the same value to the preflight with `--model-path`.
 
 ```bash
+python3 "$PACKAGE/scripts/check_inputs.py" "$RECORDS" --predicted --result-path "$RESULTS/asf.tum"
 roslaunch sloam run_noSeg_ActiveSceneFlow.launch \
   DATASET_PATH:="$RECORDS" RESULT_PATH:="$RESULTS/asf.tum"
 ```
+
+For a direct comparison with the same ground-truth sequence, select one sequence explicitly.
+
+```bash
+python3 "$PACKAGE/scripts/check_inputs.py" "$SEQUENCE" --predicted --single-sequence
+roslaunch sloam run_noSeg_ActiveSceneFlow.launch \
+  MULTI_FILE:=false DATASET_PATH:="$SEQUENCE" RESULT_PATH:="$RESULTS/asf-single.tum"
+```
+
+The other launch files preserve experimental variants. The two ActiveSceneFlow segmentation variants need their own `MODEL_PATH`. The PointNet segmentation variant also needs its separate classifier project and weights under `POINTNET_SEG_ROOT`. The BiFlow variant references an external publisher.
 
 ## Inspect the trajectory
 
@@ -99,6 +133,19 @@ evo_traj kitti 00_Seg.kitti 00_onlyPC.kitti 00_SF.kitti 00_SSF.kitti --ref=00_Se
 ```
 
 ![SSF-SLAM experiment showing the vehicle trajectory and local point cloud map](figures/experiment.gif)
+
+## Offline tests
+
+Run the tests from the package root with NumPy and a C++11 compiler. Install PyTorch and `pyquaternion` to include the predicted-input and ground-truth publisher tests. The tests use temporary files and synthetic data.
+
+```bash
+cd "$PACKAGE"
+CUDA_VISIBLE_DEVICES="" python3 -B -m unittest discover -s tests -v
+```
+
+## Earlier training scripts
+
+The ROS walkthrough above uses the dataset publishers. The older ActiveSceneFlow training scripts expect `--dataset_path` and their own dataset splits. The two `main_sju_occ` scripts keep existing experiment folders intact and refuse to start a fresh run over an existing folder when `--rm_history=True`. Pick a new experiment name for each fresh run. The classification prototypes use earlier sample layouts and are outside the ROS walkthrough.
 
 ## Acknowledgements
 

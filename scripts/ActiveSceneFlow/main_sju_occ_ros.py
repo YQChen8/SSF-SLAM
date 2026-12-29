@@ -1,49 +1,30 @@
-#! /home/zhijun/anaconda3/envs/festa/bin/python
-# This is a sample Python script.
-from __future__ import print_function
+#!/usr/bin/env python3
 
 import argparse
-
 import os
-import sys
-# os.environ['CUDA_VISIBLE_DEVICES'] = '0,1,2,4,5,6'
-# os.environ['CUDA_VISIBLE_DEVICES'] = '4,5,6'
-# os.environ['CUDA_VISIBLE_DEVICES'] = '1'
 import torch
 import torch.nn as nn
-# import torch.nn.functional as F
 import torch.optim as optim
-from torch.optim.lr_scheduler import MultiStepLR, StepLR
 from torch.utils.data import DataLoader
 
 import numpy as np
 from tensorboardX import SummaryWriter
 from tqdm import tqdm
-import time
-from math import log, sqrt, pi
 
-# from utils import datasets as datsets
+from ros_io import (DEFAULT_MODEL, cloud_message, load_tflow, model_file,
+                    prepare_experiment, require_pointnet2, solve_rt as slove_RT_by_SVD)
+
+require_pointnet2()
+
 from utils.datasets.carla import Batch
-# from AEMFlow import AEMFlow, multiScaleLoss
-# from lr_sp_loss import lowrank_loss,subspace_loss
 from TFlowV3_Occlussion import TFlow, multiScaleLoss
 
 version_str = './TFlowV3_Occlussion.py'
-# from calc_coarse_flow import calc_coarse_flow_from_bev
 
-import transforms
-import cmd_args
-
-# import datasetsv2 as datasets
-# 导入需要的库和数据
 import rospy
 from sensor_msgs.msg import PointCloud2
-from sensor_msgs.msg import PointField
 from std_msgs.msg import Float64MultiArray
 from pyquaternion import Quaternion
-import glob
-import os
-import numpy as np
 from sklearn.mixture import GaussianMixture
 from collections import Counter
 
@@ -62,27 +43,6 @@ class IOStream:
 
 def parameter_count(model):
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
-
-
-def _init_(args):
-    if args.rm_history and not args.eval:
-        if os.path.exists(args.model_dir + args.exp_name):
-            os.system('rm -r ' + args.model_dir + args.exp_name)
-        if not os.path.exists(args.model_dir):
-            os.makedirs(args.model_dir)
-        if not os.path.exists(args.model_dir + args.exp_name):
-            os.makedirs(args.model_dir + args.exp_name)
-        if not os.path.exists(args.model_dir + args.exp_name + '/' + 'models'):
-            os.makedirs(args.model_dir + args.exp_name + '/' + 'models')
-        os.system('cp main.py ' + args.model_dir + args.exp_name + '/' + 'main.py.backup')
-        os.system('cp ' + version_str + ' ' + args.model_dir + args.exp_name + '/' + args.model + '.py.backup')
-        # os.system('cp ./models/BiCycleFlowv3.py ' + args.model_dir + args.exp_name + '/BiCycleFlowv3.py.backup')
-        # os.system('cp ./datasets/data.py ' + args.model_dir + args.exp_name + '/' + 'data.py.backup')
-        os.system('cp ./utils/utils.py ' + args.model_dir + args.exp_name + '/' + 'utils.py.backup')
-        os.system('cp ./utils/soflow.py ' + args.model_dir + args.exp_name + '/' + 'soflow.py.backup')
-        os.system('cp ./utils/hnfflow.py ' + args.model_dir + args.exp_name + '/' + 'hnfflow.py.backup')
-        os.system('cp ./SetCover.py ' + args.model_dir + args.exp_name + '/' + 'SetCover.py.backup')
-        os.system('cp ./HPR.py ' + args.model_dir + args.exp_name + '/' + 'HPR.py.backup')
 
 
 def weights_init(m):
@@ -129,9 +89,9 @@ def error(sf_pred, sf_gt, mask=None):
 
     relative_err = l2_norm / (sf_norm + 1e-10)
 
-    acc3d_strict = np.sum(np.logical_or((l2_norm < 0.05) * mask, (relative_err < 0.05) * mask), axis=1).astype(np.float)
-    acc3d_relax = np.sum(np.logical_or((l2_norm < 0.1) * mask, (relative_err < 0.1) * mask), axis=1).astype(np.float)
-    outlier = np.sum(np.logical_or((l2_norm >= 0.3) * mask, (relative_err >= 0.1) * mask), axis=1).astype(np.float)
+    acc3d_strict = np.sum(np.logical_or((l2_norm < 0.05) * mask, (relative_err < 0.05) * mask), axis=1).astype(float)
+    acc3d_relax = np.sum(np.logical_or((l2_norm < 0.1) * mask, (relative_err < 0.1) * mask), axis=1).astype(float)
+    outlier = np.sum(np.logical_or((l2_norm >= 0.3) * mask, (relative_err >= 0.1) * mask), axis=1).astype(float)
 
     acc3d_strict = acc3d_strict[mask_sum > 0] / mask_sum[mask_sum > 0]
     acc3d_strict = np.mean(acc3d_strict)
@@ -157,8 +117,7 @@ def test_one_epoch(args, net, test_loader, epoch=0):
     c_outliers = 0
     num_examples = 0
     use_savefile = False
-    use_publish_ros = True #12032881
-
+    use_publish_ros = True
     np_epe3d = []
     np_acc_s = []
     np_acc_r = []
@@ -225,33 +184,11 @@ def test_one_epoch(args, net, test_loader, epoch=0):
             if use_publish_ros:
                 np_src = pc1.permute(0, 2, 1).squeeze(0).cpu().numpy()
                 np_flow = pred_flow_sum.permute(0, 2, 1).cpu().detach().squeeze(0).numpy()
-                ######################################## 用于发出点云 12032881#############################################
+
                 points = np_src
                 move_gt = np_flow
 
-                msg = PointCloud2()
-                msg.header.stamp = rospy.Time().now()
-                msg.header.frame_id = 'livox_frame'
-
-                if len(points.shape) == 3:
-                    msg.height = points.shape[1]
-                    msg.width = points.shape[0]
-                else:
-                    msg.height = 1
-                    msg.width = len(points)
-
-                msg.fields = [
-                    PointField('x', 0, PointField.FLOAT32, 1),
-                    PointField('y', 4, PointField.FLOAT32, 1),
-                    PointField('z', 8, PointField.FLOAT32, 1),
-                    PointField('intensity', 12, PointField.FLOAT32, 1)]
-                msg.is_bigendian = False
-                msg.point_step = 12
-                msg.row_step = msg.point_step * points.shape[0]
-                msg.is_dense = False
-                msg.data = np.asarray(points, np.float32).tobytes()
-
-                velodyne_points_pub.publish(msg)
+                velodyne_points_pub.publish(cloud_message(np_src, intensity=True))
 
                 ################################################################ 发布点云、里程计、轨迹、地图
                 move_gt_addPC = np.concatenate((move_gt, points), axis=1)
@@ -284,7 +221,6 @@ def test_one_epoch(args, net, test_loader, epoch=0):
                 odom_pub.publish(para_t_q)
                 # print(para_t_q)
 
-                ######################################## 用于发出点云 12032881#############################################
 
             # if flow is not None:
             if repeat_num > 1:
@@ -452,46 +388,15 @@ def train(args, net, train_loader, test_loader, boardio, textio):
         torch.save(net.state_dict(), '%s%s/models/model.best.final.t7' % (args.model_dir, args.exp_name))
 
 
-def slove_RT_by_SVD(src, dst):
-    src_mean = src.mean(axis=0, keepdims=True)
-    dst_mean = dst.mean(axis=0, keepdims=True)
-
-    src = src - src_mean  # n, 3
-    dst = dst - dst_mean
-    H = np.transpose(src) @ dst
-
-    U, S, Vt = np.linalg.svd(H)
-    R = Vt.T @ U.T
-
-    if np.linalg.det(R) < 0:
-        # print("Reflection detected")
-        Vt[2, :] *= -1
-        R = Vt.T & U.T
-
-    t = -R @ src_mean.T + dst_mean.T  # 3, 1
-
-    return R, t
-
-
 def main():
-    ##########################12032881############################
     global velodyne_points_pub
     global odom_pub
-    global root_dir
     rospy.init_node('velodyne_points_odometry_node', anonymous=True)
     velodyne_points_pub = rospy.Publisher('velodyne_points', PointCloud2, queue_size=100)
     odom_pub = rospy.Publisher('frame_odom1', Float64MultiArray, queue_size=100)  # 里程计话题发布者
     rate = rospy.Rate(10)  # 10hz
     rospy.loginfo("\033[1;32m----> PointCloudOdometry Started.\033[0m")
-    # root_dir = '/home/zhijun/ISUS/public_dataset_nas/carla_scene_flow/train/record2022_1210_2202/rm_road/SF/04'
-    # root_dir = '/home/zhijun/catkin_ws/src/SSF-SLAM/scripts/FESTA/results'
 
-    if rospy.has_param('~DATASET_PATH'):  # 是否存在参数
-        root_dir = rospy.get_param('~DATASET_PATH')  # 获取参数
-    else:
-        root_dir = "/home/zhijun/ISUS/public_dataset_nas/carla_scene_flow/train/record2022_1210_2202/rm_road/SF/04"
-
-    ##########################12032881############################
     parser = argparse.ArgumentParser(description='Point Cloud Registration')
     # parser.add_argument('--exp_name', type=str, default='exp', metavar='N', help='Name of the experiment')
     parser.add_argument('--exp_name', type=str, default='TFlow_carla4_finetune', metavar='N',
@@ -505,16 +410,16 @@ def main():
                         metavar='N', choices=['Kitti', 'FT3D', 'Carla3D'],
                         help='dataset to use: [Kitti, FT3D, Carla]')
     parser.add_argument('--n_points', type=int, default=8192,
-                        help='Point Number [default: 8192]')  # 12032881
+                        help='Point Number [default: 8192]')
     parser.add_argument('--n_iter', type=int, default=9)
     parser.add_argument('--act_steps', type=int, default=3)
     parser.add_argument('--repeat_num', type=int, default=1)
     parser.add_argument('--dropout', type=float, default=0.5, metavar='N',
                         help='Dropout ratio in transformer')
     parser.add_argument('--batch_size', type=int, default=1, metavar='batch_size',
-                        help='Size of batch)')
+                        help='batch size')
     parser.add_argument('--test_batch_size', type=int, default=1, metavar='batch_size',
-                        help='Size of batch)')
+                        help='batch size')
     parser.add_argument('--epochs', type=int, default=600, metavar='N',
                         help='number of episode to train ')
     parser.add_argument('--use_sgd', action='store_true', default=False,
@@ -530,14 +435,11 @@ def main():
     parser.add_argument('--no_cuda', action='store_true', default=False,
                         help='enables CUDA training')
     parser.add_argument('--seed', type=int, default=1234, metavar='S',
-                        help='random seed (default: 1)')
-    # parser.add_argument('--eval', action='store_true', default=False,
-    #                     help='evaluate the model')  # 12032881
+                        help='random seed (default: 1234)')
     parser.add_argument('--eval', action='store_true', default=True,
                         help='evaluate the model')
-    parser.add_argument('--dataset_path', type=str,
-                        default='/home/wangsj/data/ActiveSF/record2022_0120_1056/SF2/', metavar='N',
-                        help='dataset to use')
+    parser.add_argument('--dataset_path', default=rospy.get_param('~DATASET_PATH', None),
+                        help='CARLA recording root or sequence directory')
     parser.add_argument('--param_config', type=str, default='configs/config_train.yaml', metavar='N',
                         help='Dataset config file path')
     parser.add_argument('--model_dir', type=str, default='checkpoints/', metavar='N',
@@ -545,15 +447,15 @@ def main():
     parser.add_argument('--pretrained', action='store_true', default=False,
                         help='load pretrained model for training')
     parser.add_argument('--rm_history', type=bool, default=True, metavar='N',
-                        help='Whether to remove the history exp directories')
+                        help='Prepare a new experiment directory for training')
     parser.add_argument('--use_ot', type=bool, default=False, metavar='N',
                         help='Whether to estimtate the foreground motion fields')
     parser.add_argument('--step', type=int, default=100, metavar='S',
-                        help='the interval of tensorboard logs(default: 50)')  # 12032881 100
+                        help='TensorBoard interval (default: 100)')
     parser.add_argument('--n_workers', type=int, default=4, metavar='S',
-                        help='the number of worker loaders (default: 8)')  # 12032881 1
-    parser.add_argument('--model_path', type=str, default='/home/zhijun/catkin_ws/src/SSF-SLAM/scripts/ActiveSceneFlow/checkpoints/TFlow_titan4_8192_100_addSeg/models', metavar='N',
-                        help='Pretrained model path')
+                        help='number of data loader workers (default: 4)')
+    parser.add_argument('--model_path', default=rospy.get_param('~MODEL_PATH', str(DEFAULT_MODEL)),
+                        help='TFlow checkpoint file or directory containing model.best.t7')
     parser.add_argument('--log_freq', type=int, default=10)
     parser.add_argument('--plot_freq', type=int, default=10)
     parser.add_argument('--save_freq', type=int, default=10)
@@ -561,28 +463,21 @@ def main():
     # eval setting
     parser.add_argument('--eval_plot_freq', type=int, default=10)
     parser.add_argument('--random_dataset', action='store_true', default=True,
-                        help='Whether to remove the history exp directories')  # 12032881 False
-    # args = parser.parse_args() 12032881
+                        help='Use a shared input root for both data splits')
     args, unknown = parser.parse_known_args()
-
+    if not args.dataset_path:
+        parser.error("Set DATASET_PATH or --dataset_path")
+    args.dataset_path = os.path.expanduser(args.dataset_path)
+    args.model_dir = os.path.join(os.path.expanduser(args.model_dir), "")
     if args.eval:
         args.rm_history = False
+        if args.batch_size != 1:
+            parser.error("ROS publishing requires --batch_size 1")
+        args.model_path = str(model_file(args.model_path))
+    multi_file = rospy.get_param("~MULTI_FILE", True)
 
-    # # CUDA settings
-
-    # os.environ['CUDA_VISIBLE_DEVICES'] = '0,1,2,3,4'
-    # device_ids = [0,1,2,3,4,5]
-    # device_ids = [0,1]
-    # # os.environ['CUDA_VISIBLE_DEVICES'] = '1'
+    os.environ.setdefault("CUDA_VISIBLE_DEVICES", "0")
     device_ids = [0]
-    global device
-    # device = torch.device("cuda:{}".format(5) if torch.cuda.is_available() and not args.no_cuda else "cpu")
-    # # CUDA settings
-    if args.eval:
-        os.environ['CUDA_VISIBLE_DEVICES'] = '0'
-        device_ids = [0]
-    # gpus=[0,1]
-    # torch.cuda.set_device('cuda:'+str(device_ids))
     torch.backends.cudnn.benchmark = False
     torch.backends.cudnn.deterministic = False
     torch.manual_seed(args.seed)
@@ -596,7 +491,7 @@ def main():
     red = lambda x: '\033[1;35m' + x + '\033[0m'
     global boardio
 
-    _init_(args)
+    prepare_experiment(args, version_str)
     if args.eval:
         file_dir = args.model_dir + args.exp_name + '/eval/'
         if not os.path.exists(file_dir):
@@ -613,28 +508,23 @@ def main():
     if args.dataset == 'HPLFlowNet':
         if args.dataset_cls == 'FT3D':
             from utils.datasets.flyingthings3d_hplflownet import FT3D
-            args.dataset_path = '/dataset/public_dataset_nas/flownet3d/FlyingThings3D_subset_processed_35m/'
             # lr_lambda = lambda epoch: 1.0 if epoch < 50 else 0.1
             # dataset = FT3D(root_dir=args.dataset_path, nb_points=args.n_points, mode="train")
             # test_dataset = FT3D(root_dir=args.dataset_path, nb_points=args.n_points, mode=mode)
         elif args.dataset_cls == 'Kitti':
             from utils.datasets.kitti_hplflownet import Kitti
-            args.dataset_path = '/home/wangsj/data/KITTI_processed_occ_final/'
             # dataset = Kitti(root_dir=args.dataset_path, nb_points=args.n_points, mode="train")
             # test_dataset = Kitti(root_dir=args.dataset_path, nb_points=args.n_points, mode=mode)
     elif args.dataset == 'FlowNet3D':
         if args.dataset_cls == 'FT3D':
             from utils.datasets.flyingthings3d_flownet3d import FT3D
-            args.dataset_path = '/dataset/public_dataset_nas/flownet3d/data_processed_maxcut_35_20k_2k_8192/data_processed_maxcut_35_20k_2k_8192/'
             # lr_lambda = lambda epoch: 1.0 if epoch < 340 else 0.1
             # dataset = FT3D(root_dir=args.dataset_path, nb_points=args.n_points, mode="train")
             # test_dataset = FT3D(root_dir=args.dataset_path, nb_points=args.n_points, mode=mode)
         elif args.dataset_cls == 'Kitti':
             from utils.datasets.kitti_flownet3d import Kitti
-            args.dataset_path = '/home/wangsj/data/kitti_rm_ground'
     elif args.dataset == 'Carla3D':
         from utils.datasets.carla import CARLA3D
-        args.dataset_path = root_dir  # 12032881
     else:
         raise ValueError("Invalid dataset name: " + args.dataset)
 
@@ -654,95 +544,48 @@ def main():
         use_fg_inds = False
         if args.random_dataset:
             dataset = CARLA3D(root_dir=args.dataset_path, nb_points=args.n_points, mode="train",
-                              use_fg_inds=use_fg_inds)
+                              use_fg_inds=use_fg_inds, multi_file=multi_file)
             test_dataset = CARLA3D(root_dir=args.dataset_path, nb_points=args.n_points, mode="test",
-                                   use_fg_inds=use_fg_inds)
+                                   use_fg_inds=use_fg_inds, multi_file=multi_file)
         else:
             dataset = CARLA3D(root_dir=args.dataset_path + 'train/', nb_points=args.n_points, mode="train",
-                              use_fg_inds=use_fg_inds)
+                              use_fg_inds=use_fg_inds, multi_file=multi_file)
             test_dataset = CARLA3D(root_dir=args.dataset_path + 'val/', nb_points=args.n_points, mode="test",
-                                   use_fg_inds=use_fg_inds)
+                                   use_fg_inds=use_fg_inds, multi_file=multi_file)
     else:
         raise ValueError("Invalid dataset_cls name: " + args.dataset_cls)
 
     train_loader = DataLoader(
         dataset,
         batch_size=args.batch_size, shuffle=True, num_workers=args.n_workers, pin_memory=True,
-        collate_fn=Batch, drop_last=True, timeout=0, persistent_workers=True)
+        collate_fn=Batch, drop_last=True, timeout=0, persistent_workers=args.n_workers > 0)
     test_loader = DataLoader(
         test_dataset,
         batch_size=args.batch_size, shuffle=False, num_workers=args.n_workers, pin_memory=True,
-        collate_fn=Batch, drop_last=False, timeout=0, persistent_workers=True)
+        collate_fn=Batch, drop_last=False, timeout=0, persistent_workers=args.n_workers > 0)
 
     if args.model == 'TFlow':
         net = TFlow(npoint=args.n_points).cuda()
         # net.apply(weights_init)
 
-        if len(device_ids) > 1:
-            net = nn.DataParallel(net, device_ids=device_ids)
-        else:
-            net = nn.DataParallel(net)
-        print("Let's use ", len(device_ids), " GPUs!")
+        net = nn.DataParallel(net, device_ids=device_ids)
+        rospy.loginfo("TFlow device IDs: %s", device_ids)
 
-        if args.eval:
-            if args.model_path == '':
-                model_path = args.model_dir + args.exp_name + '/models/model.best.t7'
-            else:
-                model_path = args.model_path + '/model.best.t7'
-            # model_path = os.path.join(os.getcwd(), model_path) #12032881
-            # model_path = os.path.join("/home/zhijun/catkin_ws/src/SSF-SLAM/scripts/ActiveSceneFlow", model_path)  # 12032881
-            print(model_path)
-            if not os.path.exists(model_path):
-                print("can't find pretrained model")
-                return
-            net_dict = net.state_dict()
-            pretrained_dict = torch.load(model_path)
-
-            #
-            # for k, v in pretrained_dict.items():
-            #     if 'module' in k:
-            #         name = k[:]  # remove `module.`
-            #     else:
-            #         name = 'module.' + k[:]  # add `module.`
-            #     net_dict[name] = v
-            for k, v in pretrained_dict.items():
-                name = 'module.' + k[:]  # remove `module.`
-                net_dict[name] = v
-            net.load_state_dict(net_dict, strict=True)
+        if args.eval or args.pretrained:
+            checkpoint = model_file(args.model_path or DEFAULT_MODEL)
+            rospy.loginfo("Loading TFlow checkpoint %s", checkpoint)
+            load_tflow(net, checkpoint)
     else:
-        raise Exception('Not implemented')
+        raise ValueError("Unknown model: " + args.model)
 
     if args.eval:
         test(args, net, test_loader, boardio, textio)
     else:
-        if args.pretrained:
-            # net_dict = net.state_dict()
-            # 筛除不加载的层结构
-            if args.model_path == '':
-                model_path = 'pretrained_model/model.best.t7'
-                if len(device_ids) > 1:
-                    pretrained_dict = torch.load(model_path, map_location={'cuda:0': 'cuda:0'})
-                else:
-                    # pretrained_dict = torch.load(model_path, map_location={'cuda:4': 'cuda:0'})
-                    pretrained_dict = torch.load(model_path)
-            else:
-                pretrained_dict = torch.load(args.model_path + 'model.best.t7')
-
-            net_dict = net.state_dict()
-            # pretrained_dict = torch.load(model_path)
-            #
-            for k, v in pretrained_dict.items():
-                name = 'module.' + k[:]  # remove `module.`
-                net_dict[name] = v
-            net.load_state_dict(net_dict, strict=True)
-            print('Update the neural network with the pretrained model.')
         train(args, net, train_loader, test_loader, boardio, textio)
 
-    print('FINISH')
+    boardio.close()
+    textio.close()
 
 
-# Press the green button in the gutter to run the script.
 if __name__ == '__main__':
     main()
-
-# python3 main_sf.py --exp_name SF123_16_ego --model AEMFlow --n_points 20000 --act_steps 3  --batch_size 24 --epochs 400 --step 20 --eval  --repeat_num 5 --dataset_path /home/wangsj/data/ActiveSF/record2022_0120_1056/SF^C--val_files_num 282

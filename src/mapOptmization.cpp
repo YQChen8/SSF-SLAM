@@ -12,7 +12,9 @@
 
 #include "header.h"
 #include <iostream>
-#include <fstream>
+#include "trajectory_writer.h"
+#include <cerrno>
+#include <cstring>
 
 
 typedef PointXYZIRPYT  PointTypePose6D;   //x,y,z,roll,pitch,yaw
@@ -64,7 +66,8 @@ gtsam::ISAM2 *isam;
 gtsam::Values isamCurrentEstimate;        //图优化结果
 gtsam::ISAM2Params parameters;
 
-std::string RESULT_PATH; //轨迹保存路径
+std::string RESULT_PATH;
+sloam::TrajectoryWriter trajectory;
 
 void planeCloudHandler(const sensor_msgs::PointCloud2ConstPtr &planeCloudMsg) {
     mLock.lock();
@@ -350,27 +353,10 @@ void publishResult(){
     lidarOdometry.pose.pose.position.y = ev.y();
     lidarOdometry.pose.pose.position.z = ev.z();
     pub_map_odometry.publish(lidarOdometry);
-    // 12032881
-    // 保存tum格式的路径结果，RESULT_PATH根据自己的路径更改
-    std::ofstream foutC(RESULT_PATH, std::ios::app);
-    if(!foutC.is_open())
-    {
-        ROS_INFO("file open fail");
-    }
-    else
-    {
-        foutC.setf(std::ios::fixed, std::ios::floatfield);
-        // 保存结果的精度
-        foutC.precision(6);
-        foutC << lidarOdometry.header.stamp << " "
-              << lidarOdometry.pose.pose.position.x << " "
-              << lidarOdometry.pose.pose.position.y << " "
-              << lidarOdometry.pose.pose.position.z << " "
-              << lidarOdometry.pose.pose.orientation.x << " "
-              << lidarOdometry.pose.pose.orientation.y << " "
-              << lidarOdometry.pose.pose.orientation.z << " "
-              << lidarOdometry.pose.pose.orientation.w << std::endl;
-        foutC.close();
+    if (!trajectory.append(lidarOdometry)) {
+        ROS_FATAL("Could not write the trajectory to %s", RESULT_PATH.c_str());
+        ros::shutdown();
+        return;
     }
     //发布优化后的轨迹
     globalPath.header.stamp=lidarOdometry.header.stamp;
@@ -463,11 +449,15 @@ int main(int argc, char **argv) {
 
     ros::init(argc, argv, "MapOptmization");
     ros::NodeHandle nh("~");
-    //12032881
-//    nh.getParam("RESULT_PATH", RESULT_PATH);
-    // 读取参数
-    // 如果参数服务器中参数"RESULT_PATH"存在， 把"RESULT_PATH"的值传递给变量RESULT_PATH；如果"RESULT_PATH"不存在，就传递默认值"hahaha"
-    nh.param<std::string>("RESULT_PATH",RESULT_PATH,"hahaha");
+    if (!nh.getParam("RESULT_PATH", RESULT_PATH) || RESULT_PATH.empty()) {
+        ROS_FATAL("Set RESULT_PATH to a new trajectory file.");
+        return 1;
+    }
+    if (!trajectory.open(RESULT_PATH)) {
+        ROS_FATAL("Cannot create %s (%s). Choose a new file in a writable directory.",
+                  RESULT_PATH.c_str(), std::strerror(errno));
+        return 1;
+    }
     ROS_INFO("RESULT_PATH is [%s]", RESULT_PATH.c_str());
 
     sub_plane_frame_cloud = nh.subscribe<sensor_msgs::PointCloud2>("/plane_frame_cloud2", 10, planeCloudHandler);

@@ -4,6 +4,8 @@ from __future__ import print_function
 import argparse
 
 import os
+from pathlib import Path
+from shutil import copyfile
 import sys
 # os.environ['CUDA_VISIBLE_DEVICES'] = '0,1,2,4,5,6'
 # os.environ['CUDA_VISIBLE_DEVICES'] = '4,5,6'
@@ -65,25 +67,22 @@ def parameter_count(model):
 
 
 def _init_(args):
-    if args.rm_history and not args.eval:
-        print(1)
-        if os.path.exists(args.model_dir + args.exp_name):
-            os.system('rm -r ' + args.model_dir + args.exp_name)
-        if not os.path.exists(args.model_dir):
-            os.makedirs(args.model_dir)
-        if not os.path.exists(args.model_dir + args.exp_name):
-            os.makedirs(args.model_dir + args.exp_name)
-        if not os.path.exists(args.model_dir + args.exp_name + '/' + 'models'):
-            os.makedirs(args.model_dir + args.exp_name + '/' + 'models')
-        os.system('cp main_sju_occ.py ' + args.model_dir + args.exp_name + '/' + 'main_sju_occ.py.backup')
-        os.system('cp ' + version_str + ' ' + args.model_dir + args.exp_name + '/' + args.model + '.py.backup')
-        # os.system('cp ./models/BiCycleFlowv3.py ' + args.model_dir + args.exp_name + '/BiCycleFlowv3.py.backup')
-        # os.system('cp ./datasets/data.py ' + args.model_dir + args.exp_name + '/' + 'data.py.backup')
-        os.system('cp ./utils/utils.py ' + args.model_dir + args.exp_name + '/' + 'utils.py.backup')
-        os.system('cp ./utils/soflow.py ' + args.model_dir + args.exp_name + '/' + 'soflow.py.backup')
-        os.system('cp ./utils/hnfflow.py ' + args.model_dir + args.exp_name + '/' + 'hnfflow.py.backup')
-        os.system('cp ./SetCover.py ' + args.model_dir + args.exp_name + '/' + 'SetCover.py.backup')
-        os.system('cp ./HPR.py ' + args.model_dir + args.exp_name + '/' + 'HPR.py.backup')
+    if args.eval:
+        return
+    folder = Path(args.model_dir + args.exp_name)
+    if not args.rm_history:
+        (folder / "models").mkdir(parents=True, exist_ok=True)
+        return
+
+    # Keep previous runs intact, including when launched by the Slurm wrappers.
+    folder.mkdir(parents=True, exist_ok=False)
+    (folder / "models").mkdir()
+    script = Path(__file__).resolve()
+    sources = (script.name, version_str, "utils/utils.py", "utils/soflow.py",
+               "utils/hnfflow.py", "SetCover.py", "HPR.py")
+    for source in sources:
+        name = args.model + ".py" if source == version_str else Path(source).name
+        copyfile(script.parent / source, folder / (name + ".backup"))
 
 
 def weights_init(m):
@@ -473,17 +472,16 @@ def main():
                         help='random seed (default: 1)')
     parser.add_argument('--eval', action='store_true', default=False,
                         help='evaluate the model')
-    parser.add_argument('--dataset_path', type=str,
-                        default='/home/zhijun/ISUS/public_dataset_nas/carla_scene_flow2/', metavar='N',
-                        help='dataset to use')
+    parser.add_argument('--dataset_path', type=str, required=True, metavar='DIR',
+                        help='Root of the selected dataset (CARLA normally uses train and val splits)')
     parser.add_argument('--param_config', type=str, default='configs/config_train.yaml', metavar='N',
                         help='Dataset config file path')
     parser.add_argument('--model_dir', type=str, default='checkpoints/', metavar='N',
-                        help='Pretrained model path')
+                        help='Experiment output directory')
     parser.add_argument('--pretrained', action='store_true', default=False,
                         help='load pretrained model for training')
     parser.add_argument('--rm_history', type=bool, default=False, metavar='N',
-                        help='Whether to remove the history exp directories')
+                        help='Start a fresh experiment and back up sources. Existing folders are refused.')
     parser.add_argument('--use_ot', type=bool, default=False, metavar='N',
                         help='Whether to estimtate the foreground motion fields')
     parser.add_argument('--step', type=int, default=100, metavar='S',
@@ -491,7 +489,7 @@ def main():
     parser.add_argument('--n_workers', type=int, default=1, metavar='S',
                         help='the number of worker loaders (default: 1)')
     parser.add_argument('--model_path', type=str, default='', metavar='N',
-                        help='Pretrained model path')
+                        help='Directory containing model.best.t7')
     parser.add_argument('--log_freq', type=int, default=10)
     parser.add_argument('--plot_freq', type=int, default=10)
     parser.add_argument('--save_freq', type=int, default=10)
@@ -503,6 +501,9 @@ def main():
     parser.add_argument('--use_cluster', type=bool, default=False,
                         help='Whether to use the cluster')  # 12032881
     args = parser.parse_args()
+    args.dataset_path = os.path.expanduser(args.dataset_path)
+    args.model_dir = os.path.join(os.path.expanduser(args.model_dir), "")
+    args.model_path = os.path.expanduser(args.model_path)
 
     if args.eval:
         args.rm_history = False
@@ -555,28 +556,23 @@ def main():
     if args.dataset == 'HPLFlowNet':
         if args.dataset_cls == 'FT3D':
             from utils.datasets.flyingthings3d_hplflownet import FT3D
-            args.dataset_path = '/dataset/public_dataset_nas/flownet3d/FlyingThings3D_subset_processed_35m/'
             # lr_lambda = lambda epoch: 1.0 if epoch < 50 else 0.1
             # dataset = FT3D(root_dir=args.dataset_path, nb_points=args.n_points, mode="train")
             # test_dataset = FT3D(root_dir=args.dataset_path, nb_points=args.n_points, mode=mode)
         elif args.dataset_cls == 'Kitti':
             from utils.datasets.kitti_hplflownet import Kitti
-            args.dataset_path = '/home/wangsj/data/KITTI_processed_occ_final/'
             # dataset = Kitti(root_dir=args.dataset_path, nb_points=args.n_points, mode="train")
             # test_dataset = Kitti(root_dir=args.dataset_path, nb_points=args.n_points, mode=mode)
     elif args.dataset == 'FlowNet3D':
         if args.dataset_cls == 'FT3D':
             from utils.datasets.flyingthings3d_flownet3d import FT3D
-            args.dataset_path = '/dataset/public_dataset_nas/flownet3d/data_processed_maxcut_35_20k_2k_8192/data_processed_maxcut_35_20k_2k_8192/'
             # lr_lambda = lambda epoch: 1.0 if epoch < 340 else 0.1
             # dataset = FT3D(root_dir=args.dataset_path, nb_points=args.n_points, mode="train")
             # test_dataset = FT3D(root_dir=args.dataset_path, nb_points=args.n_points, mode=mode)
         elif args.dataset_cls == 'Kitti':
             from utils.datasets.kitti_flownet3d import Kitti
-            args.dataset_path = '/home/wangsj/data/kitti_rm_ground'
     elif args.dataset == 'Carla3D':
         from utils.datasets.carla import CARLA3D
-        # args.dataset_path = '../carla_scene_flow2/'  # 12032881
     else:
         raise ValueError("Invalid dataset name: " + args.dataset)
 
@@ -601,9 +597,9 @@ def main():
             test_dataset = CARLA3D(root_dir=args.dataset_path, nb_points=args.n_points, mode="test",
                                    use_fg_inds=use_fg_inds)
         else:
-            dataset = CARLA3D(root_dir=args.dataset_path + 'train/', nb_points=args.n_points, mode="train",
+            dataset = CARLA3D(root_dir=os.path.join(args.dataset_path, 'train'), nb_points=args.n_points, mode="train",
                               use_fg_inds=use_fg_inds)
-            test_dataset = CARLA3D(root_dir=args.dataset_path + 'val/', nb_points=args.n_points, mode="test",
+            test_dataset = CARLA3D(root_dir=os.path.join(args.dataset_path, 'val'), nb_points=args.n_points, mode="test",
                                    use_fg_inds=use_fg_inds)
     else:
         raise ValueError("Invalid dataset_cls name: " + args.dataset_cls)
@@ -630,7 +626,7 @@ def main():
             if args.model_path == '':
                 model_path = args.model_dir + args.exp_name + '/models/model.best.t7'
             else:
-                model_path = args.model_path + '/model.best.t7'
+                model_path = os.path.join(args.model_path, 'model.best.t7')
             model_path = os.path.join(os.getcwd(), model_path)
             print(model_path)
             if not os.path.exists(model_path):
@@ -660,14 +656,14 @@ def main():
             # net_dict = net.state_dict()
             # 筛除不加载的层结构
             if args.model_path == '':
-                model_path = 'pretrained_model/model.best.t7'
+                model_path = str(Path(__file__).resolve().parent / "pretrained_model" / "model.best.t7")
                 if len(device_ids) > 1:
                     pretrained_dict = torch.load(model_path, map_location={'cuda:0': 'cuda:0'})
                 else:
                     # pretrained_dict = torch.load(model_path, map_location={'cuda:4': 'cuda:0'})
                     pretrained_dict = torch.load(model_path)
             else:
-                pretrained_dict = torch.load(args.model_path + 'model.best.t7')
+                pretrained_dict = torch.load(os.path.join(args.model_path, 'model.best.t7'))
 
             net_dict = net.state_dict()
             # pretrained_dict = torch.load(model_path)
@@ -685,5 +681,3 @@ def main():
 # Press the green button in the gutter to run the script.
 if __name__ == '__main__':
     main()
-
-# python3 main_sf.py --exp_name SF123_16_ego --model AEMFlow --n_points 20000 --act_steps 3  --batch_size 24 --epochs 400 --step 20 --eval  --repeat_num 5 --dataset_path /home/wangsj/data/ActiveSF/record2022_0120_1056/SF^C--val_files_num 282

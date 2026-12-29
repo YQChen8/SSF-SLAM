@@ -80,3 +80,15 @@ pics
 /.idea
 *.mybackupfinal
 *.tar.gz
+
+# Local ROS and training output
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.vscode/
+.env
+.env.*
+/scripts/ActiveSceneFlow/log.txt
+/scripts/ActiveSceneFlow/utils/datasets/* copy*.py
+/launch/*.launchbackup*

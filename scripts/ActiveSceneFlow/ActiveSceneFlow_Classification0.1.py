@@ -143,9 +143,8 @@ def main():
                         help='random seed (default: 1)')
     parser.add_argument('--eval', action='store_true', default=False,
                         help='evaluate the model')
-    parser.add_argument('--dataset_path', type=str,
-                        default='/home/zhijun/ISUS/public_dataset_nas/carla_scene_flow2/', metavar='N',
-                        help='dataset to use')
+    parser.add_argument('--dataset_path', type=str, required=True, metavar='DIR',
+                        help='Dataset root containing the train and val splits')
     parser.add_argument('--param_config', type=str, default='configs/config_train.yaml', metavar='N',
                         help='Dataset config file path')
     parser.add_argument('--model_dir', type=str, default='checkpoints/', metavar='N',
@@ -173,6 +172,7 @@ def main():
     parser.add_argument('--use_cluster', type=bool, default=False,
                         help='Whether to use the cluster') # 12032881
     args = parser.parse_args()
+    args.dataset_path = os.path.expanduser(args.dataset_path)
 
 
 
@@ -181,10 +181,9 @@ def main():
 
     use_fg_inds = True
 
-    # root_dir = '/home/zhijun/ISUS/public_dataset_nas/carla_scene_flow2/'
-    train_dataset = CARLA3D(root_dir=args.dataset_path + 'train/', nb_points=args.n_points, mode="train",
+    train_dataset = CARLA3D(root_dir=os.path.join(args.dataset_path, 'train'), nb_points=args.n_points, mode="train",
                       use_fg_inds=use_fg_inds)
-    test_dataset = CARLA3D(root_dir=args.dataset_path + 'val/', nb_points=args.n_points, mode="test",
+    test_dataset = CARLA3D(root_dir=os.path.join(args.dataset_path, 'val'), nb_points=args.n_points, mode="test",
                            use_fg_inds=use_fg_inds)
 
     train_loader = data.DataLoader(train_dataset, batch_size=64, shuffle=True)

@@ -1,13 +1,15 @@
-import os
-import glob
 import numpy as np
 import torch
-import numpy as np
 from torch.utils.data import Dataset
 
-multi_file = True  # 是否是多个文件 12032881
-add_Seg_after_FLow = False  # 是否融合语义信息到ground truth 12032881
-add_Seg_after_PC = True # 是否融合语义信息到点云后进行计算 12032881
+if __package__ in ("utils.datasets", "", None):
+    from ros_io import frame_files
+else:
+    from ...ros_io import frame_files
+
+multi_file = True  # 是否是多个文件
+add_Seg_after_FLow = False  # 是否融合语义信息到ground truth
+add_Seg_after_PC = True # 是否融合语义信息到点云后进行计算
 
 
 class Batch:
@@ -25,8 +27,10 @@ class Batch:
 
         self.data = {}
         batch_size = len(batch)
-        for key in ["sequence", "ground_truth", "mask"]:
-        # for key in ["sequence", "ground_truth"]:  # 12032881
+        keys = ["sequence", "ground_truth"]
+        if "mask" in batch[0]:
+            keys.append("mask")
+        for key in keys:
             self.data[key] = []
             # if key in "sequence":
             #     data_size = 2
@@ -246,8 +250,8 @@ class SceneFlowDataset(Dataset):
                 mask[1] = mask[1][not_ground2]
 
         if self.hybrid_sample:
-            ind_mask1, mask[0] = self.hybrid_sample_points(mask[0], num_pts=100)  # 12032881
-            ind_mask2, mask[1] = self.hybrid_sample_points(mask[1], num_pts=100)  # 12032881
+            ind_mask1, mask[0] = self.hybrid_sample_points(mask[0], num_pts=100)
+            ind_mask2, mask[1] = self.hybrid_sample_points(mask[1], num_pts=100)
         else:
             ind_mask = None
 
@@ -331,7 +335,7 @@ class SceneFlowDataset(Dataset):
 
 class CARLA3D(SceneFlowDataset):
     def __init__(self, root_dir, nb_points, mode, val_num=282, rm_ground=False, use_fg_inds=True,
-                 use_hybrid_sample=True):
+                 use_hybrid_sample=True, multi_file=multi_file):
         """
         Construct the FlyingThing3D datatset as in:
         Liu, X., Qi, C.R., Guibas, L.J.: FlowNet3D: Learning scene ﬂow in 3D
@@ -357,77 +361,15 @@ class CARLA3D(SceneFlowDataset):
         self.mode = mode
         self.val_num = val_num
         self.root_dir = root_dir
+        self.multi_file = multi_file
         self.use_fg_inds = use_fg_inds
-        # invalid_files = np.load('./invalid_filename_2023.npz')
-        # if nb_points == 2048:
-        #     self.invalid_files = invalid_files['invalid_name']
-        # elif nb_points == 4096:
-        #     self.invalid_files = invalid_files['invalid_name2']
-        # elif nb_points == 8192:
-        #     self.invalid_files = invalid_files['invalid_name3']   
-        # else:
-        #     self.invalid_files = []
         self.filenames = self.get_file_list()
 
     def __len__(self):
-
         return len(self.filenames)
 
     def get_file_list(self):
-        """
-        Find and filter out paths to all examples in the dataset.
-
-        """
-        filenames = []
-
-        if multi_file:  # 12032881
-            for sub_dir in sorted(os.listdir(self.root_dir)):
-                # if self.mode == "train" or self.mode == "val":
-                sub_path = os.path.join(self.root_dir, sub_dir) + "/rm_road/SF/"
-                for sub_sub_dir in sorted(os.listdir(sub_path)):
-                    # all_sub_paths = sorted(os.listdir(sub_path))
-                    # for sub_sub_dir in all_sub_paths:
-                    pattern = sub_path + '/' + sub_sub_dir + "/" + "*.npz"
-                    # pattern = sub_path + "/" + "*.npz"
-                    filenames += glob.glob(pattern)
-                    pattern = self.root_dir + "/" + "*.npz"
-                    pattern = sub_path + "/" + "*.npz"
-                    filenames += glob.glob(pattern)
-
-        # pattern = self.root_dir + "/" + "*.npz"
-        # filenames += glob.glob(pattern)
-
-        else:
-            for sub_dir in sorted(os.listdir(self.root_dir)):
-                sub_path = os.path.join(self.root_dir, sub_dir)
-                filenames += glob.glob(sub_path)
-
-        # Train / val / test split
-        filenames = np.sort(filenames)
-        # if self.invalid_files != []:
-        #     filenames = np.setdiff1d(filenames,self.invalid_files)
-        # new_filenames = filenames
-        # for i, item in enumerate(filenames):
-        #     if item in self.invalid_files_2048:
-        #         new_filenames = np.delete(filenames, i)
-
-        # if self.mode == "train" or self.mode == "val":
-        #     filenames = filenames[:-self.val_num]
-        #     # ind_val = set(np.linspace(0, len(filenames) - 1, self.val_num).astype("int"))
-        #     # ind_all = set(np.arange(len(filenames)).astype("int"))
-        #     # ind_train = ind_all - ind_val
-        #     # assert (
-        #     #         len(ind_train.intersection(ind_val)) == 0
-        #     # ), "Train / Val not split properly"
-        #     # filenames = np.sort(filenames)
-        #     # if self.mode == "train":
-        #     #     filenames = filenames[list(ind_train)]
-        #     # elif self.mode == "val":
-        #     #     filenames = filenames[list(ind_val)]
-        # if self.mode == "test":
-        #     filenames = filenames[-self.val_num:]
-
-        return filenames
+        return np.asarray(frame_files(self.root_dir, self.multi_file))
 
     def load_sequence(self, idx):
         """
@@ -452,7 +394,7 @@ class CARLA3D(SceneFlowDataset):
         """
 
         # Load data
-        with np.load(self.filenames[idx]) as data:
+        with np.load(self.filenames[idx], allow_pickle=False) as data:
             sequence = [data["pos1"], data["pos2"]]
             if "pre_ego_flow" not in data and "s_fg_mask" not in data and not self.use_fg_inds:
                 ground_truth = [data["ego_flow"], data["gt"]]
@@ -462,8 +404,8 @@ class CARLA3D(SceneFlowDataset):
                 ground_truth = [data["ego_flow"], data["gt"], data["pre_ego_flow"], data["pre_gt"]]
 
             if "s_fg_mask" in data and "t_fg_mask" in data:
-                mask = [data["s_fg_mask"], data["t_fg_mask"]]
-                if add_Seg_after_FLow:  # 12032881
+                mask = [data["s_fg_mask"].reshape(-1), data["t_fg_mask"].reshape(-1)]
+                if add_Seg_after_FLow:
                     # move_index = np.argwhere(mask[0] == 1).flatten()
                     # bg_index = np.argwhere(mask[0] == 0).flatten()
                     # mask[0][move_index] = 0
@@ -473,14 +415,15 @@ class CARLA3D(SceneFlowDataset):
                     # print(ground_truth[1][move_index])
                     # exit()
                     ground_truth[1] = np.concatenate((ground_truth[1], mask[0][:, np.newaxis]), axis=1)
-                    # print('12032881 add Seg')
-                # if add_Seg_after_PC:  # 12032881
+                # if add_Seg_after_PC:
                     # print(111111111111111111111111111)
                     # print(type(data["pos1"]))
                     # print(type(data["s_fg_mask"]))
                     # mask[0] = np.concatenate((data["pos1"], data["s_fg_mask"][:, np.newaxis]), axis=1)
                     # mask[1] = np.concatenate((data["pos2"], data["t_fg_mask"][:, np.newaxis]), axis=1)
 
+            elif self.hybrid_sample or self.pre_segfrnt:
+                raise ValueError(f"{self.filenames[idx]} needs s_fg_mask and t_fg_mask for sampling")
             else:
                 mask = []
 
